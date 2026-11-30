@@ -159,3 +159,9 @@ The idea is simple:
 - DynamoDB stores expense records.
 
 Each user's expenses should remain associated with their authenticated Cognito user account.
+
+---
+
+## Developer Documentation
+
+For a detailed technical breakdown with sequence diagrams, DynamoDB access patterns, and offline-first sync explanations tailored for junior developers, see [ARCHITECTURE.md](ARCHITECTURE.md).

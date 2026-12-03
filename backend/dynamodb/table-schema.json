@@ -1,0 +1,30 @@
+{
+  "TableName": "ExpenseTrackerTable",
+  "BillingMode": "PAY_PER_REQUEST",
+  "AttributeDefinitions": [
+    {
+      "AttributeName": "userId",
+      "AttributeType": "S"
+    },
+    {
+      "AttributeName": "id",
+      "AttributeType": "S"
+    }
+  ],
+  "KeySchema": [
+    {
+      "AttributeName": "userId",
+      "KeyType": "HASH"
+    },
+    {
+      "AttributeName": "id",
+      "KeyType": "RANGE"
+    }
+  ],
+  "Tags": [
+    {
+      "Key": "Project",
+      "Value": "ExpenseTracker"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "testCreateExpense": {
+    "httpMethod": "POST",
+    "path": "/expenses",
+    "testUserId": "test-user-001",
+    "body": "{\"id\":\"1733234567890\",\"title\":\"Morning Chai\",\"amount\":\"-₹20\",\"date\":\"Dec 03, 2026\",\"category\":\"coffee\",\"iconBgColor\":\"#352115\"}"
+  },
+  "testGetExpenses": {
+    "httpMethod": "GET",
+    "path": "/expenses",
+    "testUserId": "test-user-001"
+  },
+  "testDeleteExpense": {
+    "httpMethod": "DELETE",
+    "path": "/expenses/1733234567890",
+    "pathParameters": {
+      "id": "1733234567890"
+    },
+    "testUserId": "test-user-001"
+  }
+}

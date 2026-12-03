@@ -14,6 +14,7 @@ import {
   syncAndLoadExpenses,
   persistNewExpense,
   removeExpense,
+  clearLocalExpenseCache,
 } from '../../services/expenseSyncService';
 import DashboardBackground from './components/DashboardBackground';
 import GreetingHeader from './components/GreetingHeader';
@@ -37,7 +38,6 @@ interface HomeScreenProps {
   onNavigateToAddExpense?: () => void;
 }
 
-const STORAGE_KEY = '@user_expenses_list';
 const CUSTOM_NAME_KEY = '@custom_user_name';
 
 export default function HomeScreen({
@@ -128,6 +128,7 @@ export default function HomeScreen({
   const handleLogout = async () => {
     try {
       await signOut();
+      await clearLocalExpenseCache();
       onLogoutSuccess();
     } catch (error) {
       console.error('Logout error:', error);

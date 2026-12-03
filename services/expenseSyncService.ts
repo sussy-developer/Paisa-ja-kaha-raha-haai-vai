@@ -1,27 +1,60 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { generateClient } from 'aws-amplify/api';
-import { createExpenseMutation, deleteExpenseMutation } from '../graphql/mutations';
-import { listExpensesByUserQuery } from '../graphql/queries';
+import { fetchAuthSession } from 'aws-amplify/auth';
 import { Expense } from '../screens/HomeScreen/types';
 
 export const STORAGE_KEY = '@user_expenses_list';
+export const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  'https://dm6tsclgz5.execute-api.eu-north-1.amazonaws.com';
 
-let client: any = null;
-
-function getApiClient() {
-  if (!client) {
-    try {
-      client = generateClient();
-    } catch (e) {
-      console.log('Amplify API client init note:', e);
-    }
+/**
+ * Retrieves the signed-in user's Cognito ID token (JWT) for API Gateway Authorization.
+ * Note: HTTP API JWT Authorizers validate the `aud` claim against the App Client ID,
+ * which is present on the Cognito ID token.
+ */
+async function getAuthToken(): Promise<string | null> {
+  try {
+    const session = await fetchAuthSession();
+    return session.tokens?.idToken?.toString() ?? null;
+  } catch (error) {
+    console.log('Unable to fetch Cognito session token:', error);
+    return null;
   }
-  return client;
 }
 
 /**
- * Loads expenses from local storage, then syncs with AWS AppSync cloud database.
- * If user reinstalled the app and local storage is empty, restores all past expenses from DynamoDB!
+ * Helper to perform authenticated JSON requests to API Gateway -> Lambda -> DynamoDB.
+ */
+async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T | null> {
+  const token = await getAuthToken();
+  if (!token) {
+    console.log('Skipping cloud sync: no active Cognito ID token.');
+    return null;
+  }
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.text().catch(() => '');
+    throw new Error(`API ${res.status}: ${errorBody || res.statusText}`);
+  }
+
+  return (await res.json()) as T;
+}
+
+/**
+ * Loads expenses from local storage, then syncs with AWS Lambda + DynamoDB.
+ * If the user reinstalled the app and local storage is empty, restores all past expenses from DynamoDB.
  */
 export async function syncAndLoadExpenses(userId: string): Promise<Expense[]> {
   let localExpenses: Expense[] = [];
@@ -36,20 +69,16 @@ export async function syncAndLoadExpenses(userId: string): Promise<Expense[]> {
     console.log('Error reading local expenses:', err);
   }
 
-  // 2. Query cloud database (AWS AppSync / DynamoDB)
+  // 2. Fetch cloud expenses from API Gateway -> Lambda -> DynamoDB
   try {
-    const apiClient = getApiClient();
-    if (apiClient && userId) {
-      const response: any = await apiClient.graphql({
-        query: listExpensesByUserQuery,
-        variables: { userId },
-        authMode: 'userPool',
+    if (userId) {
+      const data = await apiRequest<{ items?: Expense[] }>('/expenses', {
+        method: 'GET',
       });
 
-      const cloudItems: Expense[] = response?.data?.listExpensesByUser?.items || [];
+      const cloudItems = data?.items || [];
 
       if (cloudItems.length > 0) {
-        // Merge cloud items with local items (cloud wins for persistence across reinstalls)
         const itemMap = new Map<string, Expense>();
         cloudItems.forEach((item) => itemMap.set(item.id, item));
         localExpenses.forEach((item) => {
@@ -59,7 +88,6 @@ export async function syncAndLoadExpenses(userId: string): Promise<Expense[]> {
         });
 
         const mergedExpenses = Array.from(itemMap.values());
-        // Save back to local AsyncStorage for offline availability
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(mergedExpenses));
         return mergedExpenses;
       }
@@ -72,7 +100,7 @@ export async function syncAndLoadExpenses(userId: string): Promise<Expense[]> {
 }
 
 /**
- * Saves a new expense to local storage immediately, and syncs to AWS DynamoDB via AppSync.
+ * Saves a new expense to local storage immediately, and syncs to DynamoDB via AWS Lambda.
  */
 export async function persistNewExpense(
   expense: Expense,
@@ -88,25 +116,20 @@ export async function persistNewExpense(
     console.log('Error saving to AsyncStorage:', e);
   }
 
-  // 2. Sync to AWS AppSync in background
+  // 2. Sync to AWS Lambda -> DynamoDB
   try {
-    const apiClient = getApiClient();
-    if (apiClient && userId) {
-      await apiClient.graphql({
-        query: createExpenseMutation,
-        variables: {
-          input: {
-            id: expense.id,
-            userId,
-            title: expense.title,
-            date: expense.date,
-            amount: expense.amount,
-            category: expense.category || 'other',
-            iconBgColor: expense.iconBgColor || '#352115',
-            createdAt: new Date().toISOString(),
-          },
-        },
-        authMode: 'userPool',
+    if (userId) {
+      await apiRequest<{ item: Expense }>('/expenses', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: expense.id,
+          title: expense.title,
+          date: expense.date,
+          amount: expense.amount,
+          category: expense.category || 'other',
+          iconBgColor: expense.iconBgColor || '#352115',
+          createdAt: new Date().toISOString(),
+        }),
       });
     }
   } catch (cloudErr) {
@@ -117,7 +140,7 @@ export async function persistNewExpense(
 }
 
 /**
- * Deletes an expense from local storage and deletes it from AWS DynamoDB.
+ * Deletes an expense from local storage and deletes it from DynamoDB via AWS Lambda.
  */
 export async function removeExpense(
   id: string,
@@ -132,19 +155,29 @@ export async function removeExpense(
     console.log('Error updating AsyncStorage:', e);
   }
 
-  // 2. Delete from AWS AppSync in background
+  // 2. Delete from AWS Lambda -> DynamoDB
   try {
-    const apiClient = getApiClient();
-    if (apiClient) {
-      await apiClient.graphql({
-        query: deleteExpenseMutation,
-        variables: { input: { id } },
-        authMode: 'userPool',
-      });
-    }
+    await apiRequest<{ deletedId: string }>(
+      `/expenses/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    );
   } catch (cloudErr) {
     console.log('Cloud delete note (deleted locally):', cloudErr);
   }
 
   return updatedList;
+}
+
+/**
+ * Clears local cached expenses on explicit sign-out so another account on the same device
+ * does not inherit the previous user's cached items.
+ */
+export async function clearLocalExpenseCache(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEY);
+  } catch (e) {
+    console.log('Error clearing local expense cache:', e);
+  }
 }
